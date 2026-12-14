@@ -4,7 +4,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   brokerClientDisplayName,
   brokerInsuranceTypes,
+  clientEmailAddresses,
+  clientPhoneNumbers,
   insuranceTypeLabel,
+  phoneDigits,
+  secondaryContacts,
 } from "@/lib/broker/clients";
 import {
   resolveMailboxAddress,
@@ -203,6 +207,9 @@ type RosterEntry = {
   type: "particulier" | "entreprise";
   email: string | null;
   phone: string | null;
+  /** Coordonnées secondaires, absentes quand le dossier n'en a pas. */
+  other_emails?: string[];
+  other_phones?: string[];
   address: string | null;
   postal_code: string | null;
   city: string | null;
@@ -934,7 +941,11 @@ async function runDigest(
   const clientById = new Map<string, BrokerClientRow>();
   for (const c of clients) {
     clientById.set(c.id, c);
-    if (c.email) clientByEmail.set(c.email.trim().toLowerCase(), c);
+    // Adresse principale ET secondaires : le client qui écrit depuis son
+    // adresse pro reste le même client.
+    for (const address of clientEmailAddresses(c)) {
+      if (!clientByEmail.has(address)) clientByEmail.set(address, c);
+    }
   }
   // Expose the whole portfolio to the AI with a stable short ref per dossier, so
   // it reasons over ALL clients (match by name/phone/content, not just email)
@@ -950,6 +961,7 @@ async function runDigest(
       type: c.client_type === "company" ? "entreprise" : "particulier",
       email: c.email ?? null,
       phone: c.phone ?? null,
+      ...secondaryContacts(c),
       address: c.address ?? null,
       postal_code: c.postal_code ?? null,
       city: c.city ?? null,
@@ -974,8 +986,10 @@ async function runDigest(
   //   - anything from a domain that belongs to a client is kept.
   const clientDomains = new Set<string>();
   for (const c of clients) {
-    const at = c.email?.lastIndexOf("@") ?? -1;
-    if (c.email && at > 0) clientDomains.add(c.email.slice(at + 1).toLowerCase());
+    for (const address of clientEmailAddresses(c)) {
+      const at = address.lastIndexOf("@");
+      if (at > 0) clientDomains.add(address.slice(at + 1));
+    }
   }
 
   // Compagnies avec lesquelles le cabinet travaille : les grands assureurs
@@ -1517,8 +1531,13 @@ async function runDigest(
             : v;
         };
         const fields: Record<string, string> = {};
+        // Un numéro ou une adresse déjà connus en SECONDAIRE ne sont pas une
+        // nouveauté : proposer de remplacer le principal par eux serait faux.
+        const knownPhones = new Set(
+          (current ? clientPhoneNumbers(current) : []).map(phoneDigits),
+        );
         const phone = changed(action.phone, current?.phone ?? null);
-        if (phone) fields.phone = phone;
+        if (phone && !knownPhones.has(phoneDigits(phone))) fields.phone = phone;
         const address = changed(action.address, current?.address ?? null);
         if (address) fields.address = address;
         const postalCode = changed(
@@ -1529,7 +1548,14 @@ async function runDigest(
         const city = changed(action.city, current?.city ?? null);
         if (city) fields.city = city;
         const email = changed(action.email, current?.email ?? null);
-        if (email) fields.email = email;
+        if (
+          email &&
+          !(current ? clientEmailAddresses(current) : []).includes(
+            email.toLowerCase(),
+          )
+        ) {
+          fields.email = email;
+        }
         const birthDate = changed(
           normalizeBirthDate(action.date_of_birth) ?? undefined,
           current?.date_of_birth ?? null,

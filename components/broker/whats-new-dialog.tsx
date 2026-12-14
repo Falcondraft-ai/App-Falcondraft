@@ -9,6 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { PRODUCT_TOUR_EVENT } from "@/components/broker/product-tour";
 import {
   changelogKindLabels,
   courtierChangelog,
@@ -46,6 +47,7 @@ const kindStyle: Record<ChangelogKind, React.CSSProperties> = {
 export function WhatsNewDialog({ profileId }: { profileId: string | null }) {
   const latest = courtierChangelog[0];
   const [open, setOpen] = React.useState(false);
+  const tourButtonRef = React.useRef<HTMLButtonElement>(null);
   const storageKey = `${STORAGE_PREFIX}:${profileId ?? "account"}`;
 
   React.useEffect(() => {
@@ -73,11 +75,29 @@ export function WhatsNewDialog({ profileId }: { profileId: string | null }) {
     }
   }
 
+  function startTour() {
+    close();
+    // Après la fermeture du dialogue : il rend la main à la page avant que la
+    // visite ne pose son voile.
+    window.setTimeout(
+      () => window.dispatchEvent(new Event(PRODUCT_TOUR_EVENT)),
+      180,
+    );
+  }
+
   if (!latest) return null;
+  const hasTour = (latest.tour?.length ?? 0) > 0;
 
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? setOpen(true) : close())}>
-      <DialogContent className="max-h-[88vh] max-w-xl overflow-hidden p-0">
+      <DialogContent
+        className="max-h-[88vh] max-w-xl overflow-hidden p-0"
+        onOpenAutoFocus={(event) => {
+          if (!hasTour) return;
+          event.preventDefault();
+          tourButtonRef.current?.focus();
+        }}
+      >
         <DialogHeader
           className="border-b px-6 pb-4 pt-6 text-left"
           style={{ borderColor: "var(--border-1)" }}
@@ -116,15 +136,28 @@ export function WhatsNewDialog({ profileId }: { profileId: string | null }) {
         </ul>
 
         <div
-          className="flex items-center justify-between gap-3 border-t px-6 py-4"
+          className={`flex items-center gap-3 border-t px-6 py-4 ${hasTour ? "justify-end" : "justify-between"}`}
           style={{ borderColor: "var(--border-1)" }}
         >
-          <p className="text-[12px] text-[var(--fg-3)]">
-            Retrouvez ces nouveautés dans le menu de votre compte.
-          </p>
-          <Button type="button" onClick={close}>
-            C’est noté
-          </Button>
+          {hasTour ? (
+            <>
+              <Button type="button" variant="ghost" onClick={close}>
+                Plus tard
+              </Button>
+              <Button ref={tourButtonRef} type="button" onClick={startTour}>
+                Faire la visite guidée
+              </Button>
+            </>
+          ) : (
+            <>
+              <p className="text-[12px] text-[var(--fg-3)]">
+                Retrouvez ces nouveautés dans le menu de votre compte.
+              </p>
+              <Button type="button" onClick={close}>
+                C’est noté
+              </Button>
+            </>
+          )}
         </div>
       </DialogContent>
     </Dialog>

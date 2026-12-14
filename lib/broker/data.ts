@@ -1,5 +1,6 @@
 import "server-only";
 
+import { brokerClientSearchFilter } from "@/lib/broker/clients";
 import { RENEWAL_HORIZON_DAYS } from "@/lib/broker/contracts";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import type {
@@ -72,10 +73,9 @@ export async function getBrokerClients(
   }
 
   if (options?.search) {
-    const term = `%${options.search}%`;
-    query = query.or(
-      `first_name.ilike.${term},last_name.ilike.${term},company_name.ilike.${term},email.ilike.${term},phone.ilike.${term}`,
-    );
+    // Coordonnées secondaires comprises : un client qui appelle depuis son
+    // second numéro doit se retrouver comme depuis le premier.
+    query = query.or(brokerClientSearchFilter(options.search));
   }
 
   if (options?.limit) {

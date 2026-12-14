@@ -6,17 +6,23 @@ import {
   CornerUpRight,
   Loader2,
   MailOpen,
+  MailPlus,
   Inbox,
   Mail,
   Paperclip,
   Search,
 } from "lucide-react";
+import { toast } from "sonner";
 import { BrokerAvatar } from "@/components/broker/broker-avatar";
 import {
   EmailReaderDialog,
   type EmailReaderTarget,
 } from "@/components/broker/email-reader-dialog";
 import { formatDateTime } from "@/lib/format";
+import {
+  DOSSIER_EMAILS_CHANGED_EVENT,
+  importEmailFile,
+} from "@/lib/broker/upload-client";
 import type { ClientEmail } from "@/app/api/broker/clients/[id]/emails/route";
 
 type State =
@@ -33,8 +39,17 @@ const DIRECTION_TABS: { key: DirectionTab; label: string }[] = [
   { key: "sent", label: "Envoyés" },
 ];
 
-export function ClientEmails({ clientId }: { clientId: string }) {
+export function ClientEmails({
+  clientId,
+  canEdit = false,
+}: {
+  clientId: string;
+  /** Ranger un email enregistré (.msg / .eml) depuis cette carte. */
+  canEdit?: boolean;
+}) {
   const [query, setQuery] = React.useState("");
+  const [importing, setImporting] = React.useState(false);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [tab, setTab] = React.useState<DirectionTab>("all");
   const [state, setState] = React.useState<State>({ kind: "loading" });
 
@@ -51,6 +66,7 @@ export function ClientEmails({ clientId }: { clientId: string }) {
       fromEmail: email.fromEmail || null,
       receivedAt: email.receivedAt || null,
       profileId: email.profileId,
+      documentId: email.documentId,
     });
   }, []);
 
@@ -91,6 +107,38 @@ export function ClientEmails({ clientId }: { clientId: string }) {
     return () => clearTimeout(t);
   }, [query, load]);
 
+  // Un email glissé depuis Outlook sur la fiche est rangé par la zone de dépôt
+  // des documents : elle prévient ici pour que la liste se mette à jour.
+  React.useEffect(() => {
+    const reload = () => void load(query, false);
+    window.addEventListener(DOSSIER_EMAILS_CHANGED_EVENT, reload);
+    return () => window.removeEventListener(DOSSIER_EMAILS_CHANGED_EVENT, reload);
+  }, [load, query]);
+
+  /** Emails enregistrés choisis sur l'ordinateur : un par un, comme au dépôt. */
+  async function importFiles(files: File[]) {
+    if (files.length === 0) return;
+    setImporting(true);
+    let imported = 0;
+    try {
+      for (const file of files) {
+        const result = await importEmailFile(clientId, file);
+        if (result.ok) imported += 1;
+        else toast.error(file.name, { description: result.message });
+      }
+    } finally {
+      setImporting(false);
+    }
+    if (imported > 0) {
+      toast.success(
+        imported === 1
+          ? "Email ajouté au dossier."
+          : `${imported} emails ajoutés au dossier.`,
+      );
+      void load(query, false);
+    }
+  }
+
   const counts = React.useMemo(() => {
     const emails = state.kind === "ready" ? state.emails : [];
     const sent = emails.filter((e) => e.direction === "sent").length;
@@ -120,6 +168,7 @@ export function ClientEmails({ clientId }: { clientId: string }) {
 
   return (
     <section
+      data-tour="client-emails"
       className="rounded-xl border bg-[var(--bg-surface)]"
       style={{ borderColor: "var(--border-1)", boxShadow: "var(--shadow-sm)" }}
     >
@@ -241,7 +290,7 @@ export function ClientEmails({ clientId }: { clientId: string }) {
             hint={
               query
                 ? "Essayez d’autres mots-clés."
-                : "Ce que le client vous écrit et ce que vous lui envoyez apparaît ici. Pour ranger un email, faites-le glisser sur ce dossier depuis Vos emails."
+                : "Ce que le client vous écrit et ce que vous lui envoyez apparaît ici. Pour ranger un email, glissez-le depuis Outlook sur la fiche, ou sur ce dossier depuis Vos emails."
             }
           />
         ) : (
@@ -271,6 +320,52 @@ export function ClientEmails({ clientId }: { clientId: string }) {
           </div>
         )}
       </div>
+
+      {canEdit ? (
+        <div
+          className="flex items-start gap-2 border-t px-5 py-3 text-[12px] leading-5 text-[var(--fg-3)]"
+          style={{ borderColor: "var(--border-1)" }}
+        >
+          {importing ? (
+            <Loader2
+              className="mt-0.5 size-3.5 shrink-0 animate-spin"
+              strokeWidth={1.75}
+            />
+          ) : (
+            <MailPlus className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} />
+          )}
+          <p>
+            {importing ? (
+              "Ajout de l’email…"
+            ) : (
+              <>
+                Glissez un email depuis Outlook n’importe où sur la fiche pour
+                le ranger ici, ou{" "}
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="font-medium text-[var(--fg-1)] underline decoration-[var(--border-strong)] underline-offset-2 transition-colors duration-150 hover:decoration-[var(--fg-1)]"
+                >
+                  choisissez un fichier
+                </button>{" "}
+                (.msg, .eml).
+              </>
+            )}
+          </p>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".eml,.msg,message/rfc822,application/vnd.ms-outlook"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              const files = Array.from(e.target.files ?? []);
+              e.target.value = "";
+              void importFiles(files);
+            }}
+          />
+        </div>
+      ) : null}
 
       <EmailReaderDialog target={reading} onClose={() => setReading(null)} />
     </section>

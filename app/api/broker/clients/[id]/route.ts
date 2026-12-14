@@ -5,6 +5,9 @@ import {
   brokerClientStatusLabels,
   brokerClientStatuses,
   isBrokerClientStatus,
+  MAX_EXTRA_CONTACTS,
+  normalizeExtraEmails,
+  normalizeExtraPhones,
 } from "@/lib/broker/clients";
 import { BROKER_FILES_BUCKET } from "@/lib/broker/documents";
 import {
@@ -28,6 +31,15 @@ const updateClientSchema = z.object({
   companyName: z.string().trim().max(160).optional().nullable(),
   email: z.string().trim().email().optional().or(z.literal("")),
   phone: z.string().trim().max(40).optional().nullable(),
+  // Coordonnées secondaires : la liste entière, remplacée telle quelle.
+  extraEmails: z
+    .array(z.string().trim().email().max(254))
+    .max(MAX_EXTRA_CONTACTS)
+    .optional(),
+  extraPhones: z
+    .array(z.string().trim().max(40))
+    .max(MAX_EXTRA_CONTACTS)
+    .optional(),
   address: z.string().trim().max(240).optional().nullable(),
   postalCode: z.string().trim().max(20).optional().nullable(),
   city: z.string().trim().max(120).optional().nullable(),
@@ -121,6 +133,34 @@ export async function PATCH(request: NextRequest, ctx: RouteContext) {
     update.company_name = trimmedOrNull(values.companyName);
   if (values.email !== undefined) update.email = trimmedOrNull(values.email);
   if (values.phone !== undefined) update.phone = trimmedOrNull(values.phone);
+  // Comparées à la principale telle qu'elle sera APRÈS cette modification.
+  if (values.extraEmails !== undefined) {
+    update.extra_emails = normalizeExtraEmails(
+      values.extraEmails,
+      update.email !== undefined ? update.email : existing.email,
+    );
+  }
+  if (values.extraPhones !== undefined) {
+    update.extra_phones = normalizeExtraPhones(
+      values.extraPhones,
+      update.phone !== undefined ? update.phone : existing.phone,
+    );
+  }
+  // Pas de secondaire sans principale : effacer l'email principal d'un dossier
+  // qui en a d'autres fait monter le suivant — c'est lui qui recevra le devoir
+  // de conseil et la demande de signature.
+  const finalEmail = update.email !== undefined ? update.email : existing.email;
+  const finalExtraEmails = update.extra_emails ?? existing.extra_emails ?? [];
+  if (!finalEmail && finalExtraEmails.length > 0) {
+    update.email = finalExtraEmails[0];
+    update.extra_emails = finalExtraEmails.slice(1);
+  }
+  const finalPhone = update.phone !== undefined ? update.phone : existing.phone;
+  const finalExtraPhones = update.extra_phones ?? existing.extra_phones ?? [];
+  if (!finalPhone && finalExtraPhones.length > 0) {
+    update.phone = finalExtraPhones[0];
+    update.extra_phones = finalExtraPhones.slice(1);
+  }
   if (values.address !== undefined)
     update.address = trimmedOrNull(values.address);
   if (values.postalCode !== undefined)

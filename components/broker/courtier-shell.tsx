@@ -57,6 +57,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { AgentChat } from "@/components/broker/agent-chat";
 import { CourtierNotifications } from "@/components/broker/courtier-notifications";
 import { CourtierTopbarSearch } from "@/components/broker/courtier-topbar-search";
+import { ProductTour } from "@/components/broker/product-tour";
 import {
   WHATS_NEW_EVENT,
   WhatsNewDialog,
@@ -719,6 +720,7 @@ function AccountBlock({
       <DropdownMenuTrigger asChild>
         <button
           type="button"
+          data-tour="account-menu"
           title={collapsed ? user.name : undefined}
           className={cn(
             "flex w-full items-center rounded-[10px] transition-colors hover:bg-[var(--sidebar-hover)]",
@@ -1332,6 +1334,7 @@ export function CourtierShell({
 
       <AgentChat userName={user.name} />
       <WhatsNewDialog profileId={activeProfileId} />
+      <ProductTour />
     </div>
   );
 }

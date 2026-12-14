@@ -2,7 +2,17 @@
 
 import { useRouter } from "next/navigation";
 import * as React from "react";
-import { Cake, Globe, Mail, MapPin, Pencil, Phone, Tag, X } from "lucide-react";
+import {
+  Cake,
+  Globe,
+  Mail,
+  MapPin,
+  Pencil,
+  Phone,
+  Plus,
+  Tag,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,6 +31,9 @@ import {
   brokerInsuranceTypes,
   insuranceTypeLabel,
   isNamedByCompany,
+  MAX_EXTRA_CONTACTS,
+  normalizeExtraEmails,
+  normalizeExtraPhones,
   type BrokerClientType,
 } from "@/lib/broker/clients";
 import type { BrokerClientRow } from "@/types/database";
@@ -74,6 +87,144 @@ function Row({
   );
 }
 
+/** Le principal d'abord, puis les secondaires — tels que le dossier les porte. */
+function displayedEmails(client: BrokerClientRow): string[] {
+  const primary = client.email?.trim() || null;
+  return [
+    ...(primary ? [primary] : []),
+    ...normalizeExtraEmails(client.extra_emails ?? [], primary),
+  ];
+}
+
+function displayedPhones(client: BrokerClientRow): string[] {
+  const primary = client.phone?.trim() || null;
+  return [
+    ...(primary ? [primary] : []),
+    ...normalizeExtraPhones(client.extra_phones ?? [], primary),
+  ];
+}
+
+/** Volontairement large : le serveur tranche, ceci évite juste l'aller-retour. */
+const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Une coordonnée par ligne. Dès qu'il y en a plusieurs, la première porte la
+ * mention « principal » : c'est elle qui part sur le devoir de conseil.
+ */
+function ContactValues({ values }: { values: string[] }) {
+  if (values.length === 0) return null;
+  if (values.length === 1) return <>{values[0]}</>;
+  return (
+    <span className="flex flex-col gap-1">
+      {values.map((value, index) => (
+        <span key={value} className="flex min-w-0 items-baseline gap-2">
+          <span className="min-w-0 break-words">{value}</span>
+          {index === 0 ? (
+            <span className="shrink-0 text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--fg-4)]">
+              Principal
+            </span>
+          ) : null}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/**
+ * Champ principal + coordonnées secondaires, ajoutées et retirées sur place.
+ * Une ligne ajoutée reçoit le focus : on vient de cliquer pour la remplir.
+ */
+function ContactListField({
+  id,
+  label,
+  type,
+  primary,
+  onPrimaryChange,
+  extras,
+  onExtrasChange,
+  addLabel,
+  removeLabel,
+  placeholder,
+}: {
+  id: string;
+  label: string;
+  type: "email" | "tel";
+  primary: string;
+  onPrimaryChange: (value: string) => void;
+  extras: string[];
+  onExtrasChange: (values: string[]) => void;
+  addLabel: string;
+  removeLabel: string;
+  placeholder: string;
+}) {
+  const [focusIndex, setFocusIndex] = React.useState<number | null>(null);
+  const inputRefs = React.useRef<(HTMLInputElement | null)[]>([]);
+
+  React.useEffect(() => {
+    if (focusIndex === null) return;
+    inputRefs.current[focusIndex]?.focus();
+    setFocusIndex(null);
+  }, [focusIndex]);
+
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <div className="flex items-center gap-1.5">
+        <Input
+          id={id}
+          type={type}
+          value={primary}
+          onChange={(e) => onPrimaryChange(e.target.value)}
+        />
+        {/* Même largeur que les lignes secondaires, qui portent une croix. */}
+        {extras.length > 0 ? (
+          <span className="size-9 shrink-0" aria-hidden />
+        ) : null}
+      </div>
+      {extras.map((value, index) => (
+        <div key={index} className="flex items-center gap-1.5 pt-1">
+          <Input
+            ref={(node) => {
+              inputRefs.current[index] = node;
+            }}
+            type={type}
+            value={value}
+            placeholder={placeholder}
+            aria-label={`${label} ${index + 2}`}
+            onChange={(e) =>
+              onExtrasChange(
+                extras.map((v, i) => (i === index ? e.target.value : v)),
+              )
+            }
+          />
+          <button
+            type="button"
+            onClick={() => onExtrasChange(extras.filter((_, i) => i !== index))}
+            aria-label={removeLabel}
+            title={removeLabel}
+            className="flex size-9 shrink-0 items-center justify-center rounded-md text-[var(--fg-3)] transition-colors duration-150 hover:bg-[var(--status-error-bg)] hover:text-[var(--status-error-fg)]"
+          >
+            <X className="size-3.5" strokeWidth={2} />
+          </button>
+        </div>
+      ))}
+      {extras.length < MAX_EXTRA_CONTACTS ? (
+        <button
+          type="button"
+          onClick={() => {
+            onExtrasChange([...extras, ""]);
+            setFocusIndex(extras.length);
+          }}
+          className="inline-flex items-center gap-1 rounded-md py-1 text-[12.5px] font-medium text-[var(--fg-3)] transition-colors duration-150 hover:text-[var(--fg-1)]"
+        >
+          <Plus className="size-3.5" strokeWidth={2} />
+          {addLabel}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export function ClientInfoEditor({
   client,
   canEdit,
@@ -102,6 +253,13 @@ export function ClientInfoEditor({
     notes: client.notes ?? "",
   });
 
+  const [extraEmails, setExtraEmails] = React.useState<string[]>(() =>
+    normalizeExtraEmails(client.extra_emails ?? [], client.email),
+  );
+  const [extraPhones, setExtraPhones] = React.useState<string[]>(() =>
+    normalizeExtraPhones(client.extra_phones ?? [], client.phone),
+  );
+
   function update<K extends keyof typeof form>(key: K, value: string) {
     setForm((current) => ({ ...current, [key]: value }));
   }
@@ -121,11 +279,22 @@ export function ClientInfoEditor({
       insuranceType: client.insurance_type ?? "",
       notes: client.notes ?? "",
     });
+    setExtraEmails(normalizeExtraEmails(client.extra_emails ?? [], client.email));
+    setExtraPhones(normalizeExtraPhones(client.extra_phones ?? [], client.phone));
     setEditing(false);
   }
 
   async function handleSave() {
     if (saving) return;
+    const emails = extraEmails.map((v) => v.trim()).filter(Boolean);
+    const phones = extraPhones.map((v) => v.trim()).filter(Boolean);
+    const invalidEmail = [form.email.trim(), ...emails].find(
+      (v) => v && !EMAIL_SHAPE.test(v),
+    );
+    if (invalidEmail) {
+      toast.error("Adresse email invalide", { description: invalidEmail });
+      return;
+    }
     setSaving(true);
     const res = await fetch(`/api/broker/clients/${client.id}`, {
       method: "PATCH",
@@ -136,6 +305,8 @@ export function ClientInfoEditor({
         companyName: form.companyName || null,
         email: form.email || "",
         phone: form.phone || null,
+        extraEmails: emails,
+        extraPhones: phones,
         address: form.address || null,
         postalCode: form.postalCode || null,
         city: form.city || null,
@@ -163,9 +334,13 @@ export function ClientInfoEditor({
   const fullAddress =
     [client.address, client.postal_code, client.city].filter(Boolean).join(", ") ||
     null;
+  const emails = displayedEmails(client);
+  const phones = displayedPhones(client);
+  const hasExtras = extraEmails.length > 0 || extraPhones.length > 0;
 
   return (
     <section
+      data-tour="client-info"
       className="rounded-xl border bg-[var(--bg-surface)]"
       style={{ borderColor: "var(--border-1)", boxShadow: "var(--shadow-sm)" }}
     >
@@ -207,13 +382,13 @@ export function ClientInfoEditor({
           <div className="divide-y" style={{ borderColor: "var(--border-1)" }}>
             <Row
               icon={<Mail className="size-3.5" strokeWidth={1.75} />}
-              label="Email"
-              value={client.email}
+              label={emails.length > 1 ? "Emails" : "Email"}
+              value={<ContactValues values={emails} />}
             />
             <Row
               icon={<Phone className="size-3.5" strokeWidth={1.75} />}
-              label="Téléphone"
-              value={client.phone}
+              label={phones.length > 1 ? "Téléphones" : "Téléphone"}
+              value={<ContactValues values={phones} />}
             />
             <Row
               icon={<MapPin className="size-3.5" strokeWidth={1.75} />}
@@ -286,24 +461,40 @@ export function ClientInfoEditor({
               </div>
             )}
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="email">Email</Label>
-                <Input
+            <div className="space-y-2">
+              <div className="grid items-start gap-4 sm:grid-cols-2">
+                <ContactListField
                   id="email"
+                  label={extraEmails.length > 0 ? "Emails" : "Email"}
                   type="email"
-                  value={form.email}
-                  onChange={(e) => update("email", e.target.value)}
+                  primary={form.email}
+                  onPrimaryChange={(value) => update("email", value)}
+                  extras={extraEmails}
+                  onExtrasChange={setExtraEmails}
+                  addLabel="Ajouter un email"
+                  removeLabel="Retirer cet email"
+                  placeholder="Autre adresse"
                 />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="phone">Téléphone</Label>
-                <Input
+                <ContactListField
                   id="phone"
-                  value={form.phone}
-                  onChange={(e) => update("phone", e.target.value)}
+                  label={extraPhones.length > 0 ? "Téléphones" : "Téléphone"}
+                  type="tel"
+                  primary={form.phone}
+                  onPrimaryChange={(value) => update("phone", value)}
+                  extras={extraPhones}
+                  onExtrasChange={setExtraPhones}
+                  addLabel="Ajouter un numéro"
+                  removeLabel="Retirer ce numéro"
+                  placeholder="Autre numéro"
                 />
               </div>
+              {hasExtras ? (
+                <p className="text-[12px] leading-5 text-[var(--fg-3)]">
+                  Le premier de chaque liste est le principal : c’est lui qui
+                  figure sur le devoir de conseil et reçoit la demande de
+                  signature.
+                </p>
+              ) : null}
             </div>
 
             <div className="space-y-1.5">

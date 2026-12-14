@@ -76,6 +76,15 @@ export type BrokerClientRow = {
   company_name: string | null;
   email: string | null;
   phone: string | null;
+  /**
+   * Coordonnées secondaires (migration 0064). `email` / `phone` restent les
+   * principales. Lire via clientEmailAddresses / clientPhoneNumbers
+   * (lib/broker/clients.ts), qui tolèrent une base pas encore migrée.
+   */
+  extra_emails?: string[] | null;
+  extra_phones?: string[] | null;
+  /** Colonne générée, recherche seulement — jamais écrite. */
+  contacts_search?: string | null;
   address: string | null;
   postal_code: string | null;
   city: string | null;
@@ -401,8 +410,8 @@ export type BrokerEmailItemRow = {
   /** Destinataires (To + Cc), en minuscules — surtout utile pour un envoi. */
   to_emails: string[];
   /**
-   * Colonne de la migration 0063, inutilisée : l'import de fichiers .eml/.msg
-   * a été abandonné au profit du rangement depuis la boîte (onglet Envoyés).
+   * Email glissé depuis Outlook (.msg) ou déposé en .eml : sa copie dans la
+   * GED, d'où il se relit (migration 0063).
    */
   document_id: string | null;
   created_at: string;
@@ -1480,6 +1489,8 @@ export type Database = {
           company_name?: string | null;
           email?: string | null;
           phone?: string | null;
+          extra_emails?: string[];
+          extra_phones?: string[];
           address?: string | null;
           postal_code?: string | null;
           city?: string | null;
@@ -1504,6 +1515,8 @@ export type Database = {
           company_name?: string | null;
           email?: string | null;
           phone?: string | null;
+          extra_emails?: string[];
+          extra_phones?: string[];
           address?: string | null;
           postal_code?: string | null;
           city?: string | null;

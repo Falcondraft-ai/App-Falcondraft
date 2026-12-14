@@ -4,6 +4,7 @@ import {
   brokerClientDisplayName,
   brokerClientStatusLabels,
   insuranceTypeLabel,
+  secondaryContacts,
 } from "@/lib/broker/clients";
 import { contractDisplayLabel } from "@/lib/broker/contracts";
 import { BROKER_FILES_BUCKET, sanitizeFileName } from "@/lib/broker/documents";
@@ -82,6 +83,13 @@ function buildClientInfo(
   parts.push("CONTACT");
   parts.push(line("Email", client.email));
   parts.push(line("Téléphone", client.phone));
+  const others = secondaryContacts(client);
+  if (others.other_emails) {
+    parts.push(line("Autres emails", others.other_emails.join(", ")));
+  }
+  if (others.other_phones) {
+    parts.push(line("Autres téléphones", others.other_phones.join(", ")));
+  }
   parts.push(line("Adresse", client.address));
   parts.push(line("Code postal", client.postal_code));
   parts.push(line("Ville", client.city));

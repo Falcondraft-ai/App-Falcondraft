@@ -269,6 +269,7 @@ export function MailboxView() {
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
         {/* Liste */}
         <div
+          data-tour="mailbox-list"
           className="overflow-hidden rounded-xl border bg-[var(--bg-surface)]"
           style={{ borderColor: "var(--border-1)", boxShadow: "var(--shadow-sm)" }}
         >

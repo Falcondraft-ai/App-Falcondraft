@@ -6,11 +6,14 @@ import { generateAdviceContent } from "@/lib/broker/advice-ai";
 import { buildAdviceJustificationDraft } from "@/lib/broker/advice-document";
 import {
   brokerClientDisplayName,
+  brokerClientSearchFilter,
   brokerClientStatusLabels,
   brokerClientTypeLabel,
   brokerInsuranceTypes,
+  clientEmailAddresses,
   insuranceTypeLabel,
   isBrokerClientStatus,
+  secondaryContacts,
 } from "@/lib/broker/clients";
 import {
   brokerClaimStatusLabels,
@@ -390,10 +393,7 @@ export async function executeAgentTool(
     if (status && isBrokerClientStatus(status)) query = query.eq("status", status);
     const search = str(input, "search");
     if (search) {
-      const t = `%${search}%`;
-      query = query.or(
-        `first_name.ilike.${t},last_name.ilike.${t},company_name.ilike.${t},email.ilike.${t},phone.ilike.${t}`,
-      );
+      query = query.or(brokerClientSearchFilter(search));
     } else {
       // Sans recherche, « liste mes clients » veut dire le portefeuille : les
       // dossiers compagnies n'en font pas partie. Une recherche nommée, elle,
@@ -413,6 +413,7 @@ export async function executeAgentTool(
         status: brokerClientStatusLabels[isBrokerClientStatus(c.status) ? c.status : "new"],
         email: c.email,
         phone: c.phone,
+        ...secondaryContacts(c),
       })),
     };
   }
@@ -445,6 +446,7 @@ export async function executeAgentTool(
       branch: insuranceTypeLabel(c.insurance_type),
       email: c.email,
       phone: c.phone,
+      ...secondaryContacts(c),
       address: [c.address, c.postal_code, c.city].filter(Boolean).join(", "),
       // Everything the cabinet records about a client lives in the internal
       // notes now (needs is legacy — fold it in for old dossiers).
@@ -532,16 +534,24 @@ export async function executeAgentTool(
   }
 
   if (name === "find_client_by_email") {
-    const email = str(input, "email");
+    const email = str(input, "email")?.trim().toLowerCase();
     if (!email) return { error: "email requis." };
+    // Le filtre PostgREST est une chaîne : rien qui puisse le refermer.
+    if (!/^[^\s,()"]+@[^\s,()"]+$/.test(email)) {
+      return { error: "Adresse email invalide." };
+    }
+    // Adresse principale OU secondaire. `contacts_search` est un texte : la
+    // requête ratisse large, l'égalité exacte se vérifie ensuite.
     const { data } = await adminSupabase
       .from("broker_clients")
       .select(clientSelect)
       .eq("organization_id", organizationId)
       .is("archived_at", null)
-      .ilike("email", email)
-      .limit(5);
-    const clients = (data ?? []) as BrokerClientRow[];
+      .or(`email.ilike.${email},contacts_search.ilike.%${email}%`)
+      .limit(10);
+    const clients = ((data ?? []) as BrokerClientRow[])
+      .filter((c) => clientEmailAddresses(c).includes(email))
+      .slice(0, 5);
     return {
       count: clients.length,
       clients: clients.map((c) => ({
@@ -554,6 +564,7 @@ export async function executeAgentTool(
           ],
         email: c.email,
         phone: c.phone,
+        ...secondaryContacts(c),
         link: `/courtier/clients/${c.id}`,
       })),
     };
@@ -645,7 +656,7 @@ export async function executeAgentTool(
       ),
     ].filter((r): r is string => Boolean(r && r.trim()));
     const criteria: ClientSearchCriteria = {
-      emails: c.email ? [c.email.trim().toLowerCase()] : [],
+      emails: clientEmailAddresses(c),
       names,
       references,
       domain: companyEmailDomain(c.email, c.client_type === "company"),

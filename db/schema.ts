@@ -446,6 +446,13 @@ export const brokerClients = pgTable(
     companyName: text("company_name"),
     email: text("email"),
     phone: text("phone"),
+    // Coordonnées secondaires (migration 0064) ; email / phone restent les
+    // principales, celles du devoir de conseil et de la signature.
+    extraEmails: text("extra_emails").array().default([]).notNull(),
+    extraPhones: text("extra_phones").array().default([]).notNull(),
+    contactsSearch: text("contacts_search").generatedAlwaysAs(
+      sql`public.broker_contacts_search(phone, extra_emails, extra_phones)`,
+    ),
     address: text("address"),
     postalCode: text("postal_code"),
     city: text("city"),

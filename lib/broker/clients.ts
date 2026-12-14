@@ -177,3 +177,132 @@ export function brokerClientInitials(name: string): string {
       .join("") || "?"
   );
 }
+
+// ---------------------------------------------------------------------------
+// Coordonnées — une principale, des secondaires (migration 0064)
+// ---------------------------------------------------------------------------
+
+/** Au-delà, une liste de coordonnées n'est plus une fiche mais un annuaire. */
+export const MAX_EXTRA_CONTACTS = 10;
+
+/**
+ * Toutes les adresses d'un dossier, la principale d'abord : minuscules, sans
+ * doublon. C'est CETTE liste qui sert à reconnaître un client — un email reçu
+ * depuis son adresse pro doit retrouver le même dossier que depuis la perso.
+ *
+ * `extra_emails` peut manquer (base pas encore migrée, select partiel) : la
+ * principale suffit alors, rien ne casse.
+ */
+export function clientEmailAddresses(
+  client: Pick<BrokerClientRow, "email"> & {
+    extra_emails?: string[] | null;
+  },
+): string[] {
+  const seen = new Set<string>();
+  for (const raw of [client.email, ...(client.extra_emails ?? [])]) {
+    const address = raw?.trim().toLowerCase();
+    if (address) seen.add(address);
+  }
+  return [...seen];
+}
+
+/** Tous les numéros d'un dossier, le principal d'abord, tels que saisis. */
+export function clientPhoneNumbers(
+  client: Pick<BrokerClientRow, "phone"> & {
+    extra_phones?: string[] | null;
+  },
+): string[] {
+  const seen = new Map<string, string>();
+  for (const raw of [client.phone, ...(client.extra_phones ?? [])]) {
+    const value = raw?.trim();
+    if (value && !seen.has(phoneDigits(value))) seen.set(phoneDigits(value), value);
+  }
+  return [...seen.values()];
+}
+
+/** « 06 12 34 56 78 » et « 06.12.34.56.78 » sont le même numéro. */
+export function phoneDigits(value: string): string {
+  return value.replace(/[^0-9+]/g, "");
+}
+
+/**
+ * Nettoie les adresses secondaires avant écriture : minuscules, vides et
+ * doublons écartés, la principale retirée (elle n'a pas à figurer deux fois).
+ */
+export function normalizeExtraEmails(
+  values: readonly string[],
+  primary: string | null | undefined,
+): string[] {
+  const skip = new Set<string>();
+  const main = primary?.trim().toLowerCase();
+  if (main) skip.add(main);
+  const out: string[] = [];
+  for (const raw of values) {
+    const address = raw.trim().toLowerCase();
+    if (!address || skip.has(address)) continue;
+    skip.add(address);
+    out.push(address);
+  }
+  return out.slice(0, MAX_EXTRA_CONTACTS);
+}
+
+/** Même chose pour les numéros, comparés sur leurs seuls chiffres. */
+export function normalizeExtraPhones(
+  values: readonly string[],
+  primary: string | null | undefined,
+): string[] {
+  const skip = new Set<string>();
+  const main = primary?.trim();
+  if (main) skip.add(phoneDigits(main));
+  const out: string[] = [];
+  for (const raw of values) {
+    const value = raw.trim();
+    const key = phoneDigits(value);
+    if (!value || !key || skip.has(key)) continue;
+    skip.add(key);
+    out.push(value);
+  }
+  return out.slice(0, MAX_EXTRA_CONTACTS);
+}
+
+/**
+ * Filtre PostgREST de recherche d'un dossier : nom, coordonnées principales,
+ * et coordonnées secondaires via la colonne générée `contacts_search`. Une
+ * saisie qui ressemble à un numéro est aussi cherchée sur ses seuls chiffres :
+ * « 06 12 34 56 78 » retrouve « 0612345678 », et l'inverse.
+ */
+export function brokerClientSearchFilter(search: string): string {
+  const term = `%${search}%`;
+  const filters = [
+    `first_name.ilike.${term}`,
+    `last_name.ilike.${term}`,
+    `company_name.ilike.${term}`,
+    `email.ilike.${term}`,
+    `phone.ilike.${term}`,
+    `contacts_search.ilike.${term}`,
+  ];
+  const digits = search.replace(/\D/g, "");
+  if (/^[\d\s.+()-]+$/.test(search) && digits.length >= 4 && digits !== search) {
+    filters.push(`contacts_search.ilike.%${digits}%`);
+  }
+  return filters.join(",");
+}
+
+/**
+ * Les coordonnées secondaires d'un dossier, en clés absentes quand il n'en a
+ * pas : pour le copilote et le briefing, une liste vide est du bruit payé en
+ * jetons.
+ */
+export function secondaryContacts(
+  client: Pick<BrokerClientRow, "email" | "phone"> & {
+    extra_emails?: string[] | null;
+    extra_phones?: string[] | null;
+  },
+): { other_emails?: string[]; other_phones?: string[] } {
+  const emails = normalizeExtraEmails(client.extra_emails ?? [], client.email);
+  const phones = normalizeExtraPhones(client.extra_phones ?? [], client.phone);
+  return {
+    ...(emails.length > 0 ? { other_emails: emails } : {}),
+    ...(phones.length > 0 ? { other_phones: phones } : {}),
+  };
+}

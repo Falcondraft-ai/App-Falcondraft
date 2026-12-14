@@ -1,5 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { brokerClientDisplayName } from "@/lib/broker/clients";
+import {
+  brokerClientDisplayName,
+  clientEmailAddresses,
+} from "@/lib/broker/clients";
 import { getActiveBrokerProfile } from "@/lib/broker/profiles";
 import { requireBrokerApiContext } from "@/lib/broker/server";
 import { getMailboxClient } from "@/lib/email/mailbox-resolver";
@@ -122,22 +125,32 @@ export async function GET(request: NextRequest) {
 
   const { data: clientRows } = await auth.adminSupabase
     .from("broker_clients")
-    .select("id, client_type, first_name, last_name, company_name, email")
+    .select("id, client_type, first_name, last_name, company_name, email, extra_emails")
     .eq("organization_id", auth.organizationId)
     .is("archived_at", null)
     .limit(2000);
 
   const clients = (clientRows ?? []) as Pick<
     BrokerClientRow,
-    "id" | "client_type" | "first_name" | "last_name" | "company_name" | "email"
+    | "id"
+    | "client_type"
+    | "first_name"
+    | "last_name"
+    | "company_name"
+    | "email"
+    | "extra_emails"
   >[];
   const nameById = new Map<string, string>();
   const clientByEmail = new Map<string, { id: string; name: string }>();
   for (const c of clients) {
     const name = brokerClientDisplayName(c as BrokerClientRow);
     nameById.set(c.id, name);
-    if (c.email) {
-      clientByEmail.set(c.email.trim().toLowerCase(), { id: c.id, name });
+    // Adresses secondaires comprises : le dossier du correspondant reste
+    // proposé en tête quand il écrit depuis son autre adresse.
+    for (const address of clientEmailAddresses(c)) {
+      if (!clientByEmail.has(address)) {
+        clientByEmail.set(address, { id: c.id, name });
+      }
     }
   }
 

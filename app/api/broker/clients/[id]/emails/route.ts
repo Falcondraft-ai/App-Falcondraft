@@ -1,5 +1,8 @@
 import { after, NextResponse, type NextRequest } from "next/server";
-import { brokerClientDisplayName } from "@/lib/broker/clients";
+import {
+  brokerClientDisplayName,
+  clientEmailAddresses,
+} from "@/lib/broker/clients";
 import { requireBrokerApiContext } from "@/lib/broker/server";
 import {
   companyEmailDomain,
@@ -37,6 +40,8 @@ export type ClientEmail = {
   to: string[];
   /** Boîte (profil) qui détient le message — pour l'ouvrir depuis un autre profil. */
   profileId: string | null;
+  /** Email glissé depuis Outlook : il se lit depuis la GED, pas depuis une boîte. */
+  documentId: string | null;
 };
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -69,13 +74,19 @@ export async function GET(request: NextRequest, ctx: RouteContext) {
 
   const { data: clientRow } = await admin
     .from("broker_clients")
-    .select("id, client_type, first_name, last_name, company_name, email")
+    .select("id, client_type, first_name, last_name, company_name, email, extra_emails")
     .eq("organization_id", orgId)
     .eq("id", id)
     .maybeSingle();
   const client = clientRow as Pick<
     BrokerClientRow,
-    "id" | "client_type" | "first_name" | "last_name" | "company_name" | "email"
+    | "id"
+    | "client_type"
+    | "first_name"
+    | "last_name"
+    | "company_name"
+    | "email"
+    | "extra_emails"
   > | null;
   if (!client) return jsonError("Dossier introuvable.", 404, "not_found");
 
@@ -86,7 +97,7 @@ export async function GET(request: NextRequest, ctx: RouteContext) {
   const { data: linkedItems } = await admin
     .from("broker_email_items")
     .select(
-      "graph_message_id, from_name, from_email, subject, received_at, web_link, has_attachments, summary, profile_id, direction, to_emails",
+      "graph_message_id, from_name, from_email, subject, received_at, web_link, has_attachments, summary, profile_id, direction, to_emails, document_id",
     )
     .eq("organization_id", orgId)
     .eq("suggested_client_id", id)
@@ -118,6 +129,7 @@ export async function GET(request: NextRequest, ctx: RouteContext) {
       direction: it.direction === "sent" ? "sent" : "received",
       to: it.to_emails ?? [],
       profileId: it.profile_id,
+      documentId: it.document_id ?? null,
     });
   }
   let linkedEmails: ClientEmail[] = [...linkedById.values()];
@@ -241,7 +253,8 @@ export async function GET(request: NextRequest, ctx: RouteContext) {
       );
 
       const criteria: ClientSearchCriteria = {
-        emails: client.email ? [client.email.trim().toLowerCase()] : [],
+        // Toutes les adresses du dossier, secondaires comprises.
+        emails: clientEmailAddresses(client),
         names,
         references,
         domain,
@@ -305,6 +318,7 @@ export async function GET(request: NextRequest, ctx: RouteContext) {
                 ? m.recipients.filter((r) => !mailboxAddresses.has(r))
                 : [],
               profileId: ownerById.get(m.id) ?? null,
+              documentId: null,
             };
           });
       }

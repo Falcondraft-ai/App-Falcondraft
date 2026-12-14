@@ -21,12 +21,15 @@ export type EmailReaderTarget = {
   receivedAt: string | null;
   /** Boîte (profil) qui détient le message, quand ce n'est pas celle du profil actif. */
   profileId?: string | null;
+  /** Email glissé depuis Outlook : lu depuis sa copie dans la GED. */
+  documentId?: string | null;
 };
 
-/** Où lire le message : la boîte du profil qui le détient. */
+/** Où lire le message : le fichier déposé, ou la boîte du profil qui le détient. */
 function sourceParams(target: EmailReaderTarget): string {
   const params = new URLSearchParams({ id: target.id });
-  if (target.profileId) params.set("profile", target.profileId);
+  if (target.documentId) params.set("document", target.documentId);
+  else if (target.profileId) params.set("profile", target.profileId);
   return params.toString();
 }
 

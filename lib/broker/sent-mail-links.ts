@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { clientEmailAddresses } from "@/lib/broker/clients";
 import type { MailMessage } from "@/lib/email/mailbox";
 import { outlookOAuthProvider } from "@/lib/email/microsoft-oauth";
 import { getMailboxClient, IMAP_PROVIDER } from "@/lib/email/mailbox-resolver";
@@ -41,19 +42,28 @@ async function dossierAddresses(
 ): Promise<Map<string, string>> {
   // Raw read, all dossier types: this resolves addresses, it counts nothing (a
   // mail to an insurer's dossier belongs in that dossier too).
+  // Principal and secondary addresses alike (migration 0064): a mail sent to
+  // the client's work address belongs in the same dossier as one sent home.
   const { data } = await admin
     .from("broker_clients")
-    .select("id, email")
+    .select("id, email, extra_emails")
     .eq("organization_id", organizationId)
-    .not("email", "is", null)
+    .or("email.not.is.null,extra_emails.neq.{}")
     .limit(5000);
 
   const byAddress = new Map<string, string | null>();
-  for (const row of (data ?? []) as { id: string; email: string | null }[]) {
-    const address = row.email?.trim().toLowerCase();
-    if (!address || cabinetAddresses.has(address)) continue;
-    // Two dossiers sharing one address: we can't tell which one → neither.
-    byAddress.set(address, byAddress.has(address) ? null : row.id);
+  const rows = (data ?? []) as {
+    id: string;
+    email: string | null;
+    extra_emails: string[] | null;
+  }[];
+  for (const row of rows) {
+    for (const address of clientEmailAddresses(row)) {
+      if (cabinetAddresses.has(address)) continue;
+      // Two dossiers sharing one address: we can't tell which one → neither.
+      const owner = byAddress.get(address);
+      byAddress.set(address, owner === undefined || owner === row.id ? row.id : null);
+    }
   }
   const resolved = new Map<string, string>();
   for (const [address, id] of byAddress) if (id) resolved.set(address, id);
